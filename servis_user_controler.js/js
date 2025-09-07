@@ -1,0 +1,12 @@
+
+async function getUserData (req, res) {
+const userId = req.params.userId;
+const result = await fetch(`/user/${userId}`);
+if (result.status === 200) {
+const data = await result.json();
+return data.user.name;
+}
+}
+module.exports = {
+getUserData: getUserData
+};

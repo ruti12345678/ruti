@@ -1,15 +1,18 @@
-FROM node:16
-
+FROM node:16.20.2
 
 WORKDIR /app
 
-COPY  package*.json ./
+# Copy package files first to leverage Docker cache
+COPY package*.json ./
 
+# Install dependencies
 RUN npm install
 
+# Copy the rest of the application
 COPY . .
 
 EXPOSE 3000
 
-CMD ["sh", "-c", "npm install && npm run build && npm start"]
+# Build and start the application
+CMD ["npm", "run", "start"]
 

@@ -1,51 +1,55 @@
-  version: "3.8"
-  services:
-   lectures-app:
-    image: lecture-by-ruti:1.0.0 # גרסה ספציפית
-    depends_on:
-      - mongo
+
+
+services:
+  redis:
+    image: redis
+    container_name: redis-server
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mongo:
+    image: mongo:latest
+    container_name: mongo
+    ports:
+      - "27017:27017"
+    volumes:
+      - ./data:/data/db
+    healthcheck:
+      test: ["CMD", "mongo", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  postgres:
+    image: postgres
+    container_name: postgres-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: 12345
+      POSTGRES_DB: postgres  # שם הדאטה בייס שלך
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
+
+
+
+ 
+  app:
+    build: .
+    container_name: node-app
     ports:
       - "3000:3000"
-
-#   services:
-#     app:
-#       image: gill1967/lectures-app
-#       # build:
-#       #   context: .
-#       #   dockerfile: Dockerfile
-#       depends_on:
-#         - mongo
-#       ports:
-#         - "3000:3000"
-#       environment:
-#       - MONGODB_URI=mongodb://mongo:27017
-
-
-
-# #   mongo:
-# #     image: mongo:latest
-# #     container_name: mongo
-# #     ports:
-# #       - "27017:27017"
-# #     volumes:
-# #       - ./data:/data/db
-# #     # command: [ "sh", "-c", "npm install && npm start" ]
-# version: "3.8"
-
-# services:
-#   lectures-app:
-#     image: gill1967/lectures-app
-#     depends_on:
-#       - mongo
-#     ports:
-#       - "3000:3000"
-#     environment:
-#       - MONGODB_URI=mongodb://mongo:27017
-
-#   mongo:
-#     image: mongo:latest
-#     container_name: mongo
-#     ports:
-#       - "27017:27017"
-#     volumes:
-#       - ./data:/data/db
+    depends_on:
+      - redis
+      - mongo
+    environment:
+      - MONGO_URL=mongodb://mongo:27017/mydb
+      - REDIS_URL=redis://redis:6379
+    command: ["node", "server.js"]
+    

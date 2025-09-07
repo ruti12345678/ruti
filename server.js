@@ -1,20 +1,76 @@
 const express = require('express');
+const cors = require('cors');
+const fs = require('fs');
+const path = require('path');
 const mongoose = require('mongoose');
 const bodyParser = require('body-parser');
 const swaggerUi = require('swagger-ui-express');
-const swaggerDocument = require('./swager.json');
+const swaggerDocument = require('./swagger.json');
+const usersRoutes = require('./users');
+const app = express();
+const courseSessionsRoutes = require('./db/cours_session');
+app.use('/api/course-sessions', courseSessionsRoutes);
+app.use(express.json());
+app.use(cors());
+app.use('/users', usersRoutes);
+
+const jwt = require('jsonwebtoken');
+const { redisClient, healthCheck } = require('./healthCheck');
+const pool = require('./db/db_sql');
+const studentsRouter = require('./db/students_api');
+const lecturesRouter = require('./db/Courses_api');
+
+app.use('/', studentsRouter);
+app.use('/', lecturesRouter);
+
+const port = 3002;
+app.listen(port, () => {
+  console.log(`🚀 Server running on http://localhost:${port}`);
+});
+
+
+
+const dbSql = require('./db/db_sql'); 
+dbSql.createTables();
+// async function startServer() {
+//   await createTables(); }
+
+// startServer();
+
+
+// Middleware לאימות טוקן JWT
+const authenticateAndAuthorize = (roles = []) => {
+  return (req, res, next) => {
+    const token = req.header('Authorization');
+
+    if (!token) {
+      return res.status(401).json({ message: '❌ you must login' });
+    }
+
+    try {
+      const decoded = jwt.verify(token, process.env.JWT_SECRET || 'your_secret_key');
+      req.user = decoded;
+
+      if (roles.length && !roles.includes(req.user.role)) {
+        return res.status(403).json({ message: '❌ you dont heve permissions to do this' });
+      }
+
+      next();
+    } catch (err) {
+      res.status(400).json({ message: '❌ tocken is not valide' });
+    }
+  };
+};
 
 // הגדרת Swagger UI
 
 // יצירת אובייקט Express
-const app = express();
-const port = 3000;
+
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
 
-// התחברות ל-MongoDB עם אפשרויות חיבור
-mongoose.connect('mongodb://localhost:27017/lecturesDB')
-  .then(() => console.log('✅ חובר בהצלחה ל-MongoDB'))
-  .catch((err) => console.error('❌ שגיאה בחיבור ל-MongoDB:', err));
+mongoose.connect('mongodb://127.0.0.1:27017/myDatabase')
+  .then(() => console.log('✅ connected mongo success'))
+  .catch((err) => console.error('❌ error connect to mongo', err.message));
 
 // הגדרת bodyParser (חייב להיות לפני הנתיבים)
 app.use(bodyParser.json());
@@ -36,27 +92,35 @@ const lectureWithoutIndexSchema = new mongoose.Schema({
 }, { autoIndex: false }); // מונע יצירת אינדקס אוטומטי
 
 const LectureWithoutIndex = mongoose.model('LectureWithoutIndex', lectureWithoutIndexSchema);
+const authenticate = (req, res, next) => {
+  const token = req.header('Authorization');
 
+  if (!token) {
+    return res.status(401).json({ message: '❌you must to login' });
+  }
+
+  try {
+    const decoded = jwt.verify(token, 'your_secret_key');
+    req.user = decoded;
+    next();
+  } catch (err) {
+    res.status(400).json({ message: '❌ tocken didnt in' });
+  }
+};
 
 // יצירת נתיב להוספת הרצאה חדשה (Create)
-app.post('/lectures', async (req, res) => {
+// יצירת הרצאה - רק משתמשים מחוברים יכולים להשתמש בו
+// יצירת הרצאה חדשה - רק Teacher ו- Admin יכולים להוסיף
+app.post('/lectures', authenticateAndAuthorize(['Teacher', 'Admin']), async (req, res) => {
   const { title, speaker, duration } = req.body;
 
   try {
-    // בדיקה אם כבר קיימת הרצאה עם אותו מרצה
-    const existingLecture = await Lecture.findOne({ speaker });
-
-    if (existingLecture) {
-      return res.status(400).json({ message: "❌ ההרצאה כבר קיימת עבור מרצה זה" });
-    }
-
-    // יצירת הרצאה חדשה ושמירה ב-DB
     const newLecture = new Lecture({ title, speaker, duration });
     const savedLecture = await newLecture.save();
 
-    res.status(201).json({ message: "✅ הרצאה נוספה בהצלחה", lecture: savedLecture });
+    res.status(201).json({ message: "✅ Lecture added successfully", lecture: savedLecture });
   } catch (err) {
-    res.status(500).json({ error: '❌ שגיאה בשרת', details: err.message });
+    res.status(500).json({ error: '❌ error in server, details: err.message ' });
   }
 });
 
@@ -78,52 +142,40 @@ const insertLectures = async () => {
   try {
     const lectures = generateLectures(1000);
     await Lecture.insertMany(lectures);
-    console.log('✅ נוספו 1000 הרצאות בהצלחה');
+    console.log('✅ 1000 luctures add successful');
     await LectureWithoutIndex.insertMany(lectures);
-    console.log('✅ אלף הרצאות נוספו לטבלה בלי אינדקס');
+    console.log('✅ 1000 luctures add successful without index');
   } catch (err) {
-    console.error('❌ שגיאה בהוספת ההרצאות:', err);
+    console.error('❌ error un add luctures', err);
   }
-
 };
-
 
 // קריאה לפונקציה להוספת 1000 הרצאות
 insertLectures();
 
 const testPerformance = async () => {
-  console.time("חיפוש בטבלה עם אינדקס");
+  console.time('search in the table with index');
   await Lecture.findOne({ speaker: "Speaker 50000" });
-  console.timeEnd("חיפוש בטבלה עם אינדקס");
+  console.timeEnd("search in the table with index");
 
-  console.time("חיפוש בטבלה בלי אינדקס");
+  console.time("search in the table without index");
   await LectureWithoutIndex.findOne({ speaker: "Speaker 50000" });
-  console.timeEnd("חיפוש בטבלה בלי אינדקס");
+  console.timeEnd("search in the table without index");
 };
 
 testPerformance();
 
-
 // שליפת כל ההרצאות (Read)
 // שליפת כל ההרצאות עם תמיכה בפאג'ינציה (Pagination)
-app.get('/lectures', async (req, res) => {
+// שליפת כל ההרצאות - רק משתמשים מחוברים יכולים לשלוף
+app.get('/lectures', authenticate, async (req, res) => {
   try {
-    // קבלת מספר העמוד מהבקשה (ברירת מחדל: עמוד 1)
     const page = parseInt(req.query.page) || 1;
-
-    // הגדרת מספר ההרצאות בעמוד
     const limit = 50;
-
-    // חישוב כמות הנתונים שיש לדלג עליה (skip)
     const skip = (page - 1) * limit;
 
-    // שליפת ההרצאות עם הגבלת מספר התוצאות ודילוג על תוצאות קודמות
     const lectures = await Lecture.find().skip(skip).limit(limit);
-
-    // ספירת כמות ההרצאות הכוללת
     const totalLectures = await Lecture.countDocuments();
-
-    // חישוב כמות העמודים
     const totalPages = Math.ceil(totalLectures / limit);
 
     res.status(200).json({
@@ -134,7 +186,7 @@ app.get('/lectures', async (req, res) => {
       lectures
     });
   } catch (err) {
-    res.status(500).json({ error: '❌ שגיאה בקריאת ההרצאות', details: err.message });
+    res.status(500).json({ error: '❌ error in get luctures', details: err.message });
   }
 });
 
@@ -142,43 +194,39 @@ app.get('/_/health_check', async (req, res) => {
   res.status(200).json("healthy")
 })
 
-
 // עדכון הרצאה לפי מזהה (Update)
-app.put('/lectures/:id', async (req, res) => {
+// עדכון הרצאה - רק משתמשים מחוברים יכולים לעדכן הרצאה
+app.put('/lectures/:id', authenticate, async (req, res) => {
   const { id } = req.params;
   const { title, speaker, duration } = req.body;
-
 
   try {
     const updatedLecture = await Lecture.findByIdAndUpdate(id, { title, speaker, duration }, { new: true });
 
     if (!updatedLecture) {
-      return res.status(404).json({ error: '❌ לא נמצאה הרצאה עם מזהה זה' });
+      return res.status(404).json({ error: '❌ dont find lucture with this id' });
     }
 
-    res.status(200).json({ message: "✅ ההרצאה עודכנה בהצלחה", lecture: updatedLecture });
+    res.status(200).json({ message: "✅ lucture update succesfuly", lecture: updatedLecture });
   } catch (err) {
-    res.status(500).json({ error: '❌ שגיאה בעדכון ההרצאה', details: err.message });
+    res.status(500).json({ error: '❌ error update lucture', details: err.message });
   }
 });
 
 // מחיקת הרצאה לפי מזהה (Delete)
-app.delete('/lectures/:id', async (req, res) => {
+app.delete('/lectures/:id', authenticate, async (req, res) => {
   const { id } = req.params;
   try {
     const deletedLecture = await Lecture.findByIdAndDelete(id);
 
     if (!deletedLecture) {
-      return res.status(404).json({ error: '❌ לא נמצאה הרצאה עם מזהה זה' });
+      return res.status(404).json({ error: '❌ dont find lucture with this id' });
     }
 
-    res.status(200).json({ message: "✅ ההרצאה נמחקה בהצלחה" });
+    res.status(200).json({ message: "✅ lucture delete successfuly" });
   } catch (err) {
-    res.status(500).json({ error: '❌ שגיאה במחיקת ההרצאה', details: err.message });
+    res.status(500).json({ error: '❌ error in delete lucture', details: err.message });
   }
 });
 
-// הפעלת השרת
-app.listen(port, () => {
-  console.log(`🚀 השרת רץ על http://localhost:${port}`);
-});
+
